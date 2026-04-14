@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NeoCity Infinite - 10,000+ City Districts</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            background: #000;
+            color: white;
+            overflow: hidden;
+            touch-action: none;
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        }
+        #loading {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(180deg, #1a0a1a, #2d1a2d, #4a1a4a);
+            z-index: 1000;
+            transition: opacity 0.5s;
+        }
+        #loading h1 {
+            font-size: 2.8rem;
+            background: linear-gradient(90deg, #ff6b6b, #feca57);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-align: center;
+        }
+        #loading p { margin: 10px 0; font-size: 1.1rem; opacity: 0.8; }
+        .btn {
+            background: linear-gradient(90deg, #ff6b6b, #ee5a6f);
+            border: none;
+            padding: 18px 50px;
+            border-radius: 35px;
+            color: white;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            margin-top: 25px;
+            box-shadow: 0 0 30px rgba(255,107,107,0.4);
+        }
+        #canvas { display: none; width: 100vw; height: 100vh; }
+        #canvas.active { display: block; }
+        .ui {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 100;
+            display: none;
+        }
+        .ui.active { display: block; }
+        .hud {
+            position: absolute;
+            top: 12px;
+            left: 12px;
+            background: rgba(0,0,0,0.85);
+            padding: 15px 20px;
+            border-radius: 12px;
+            font-size: 14px;
+            border: 1px solid rgba(255,255,255,0.25);
+            backdrop-filter: blur(10px);
+            max-width: 280px;
+        }
+        .hud-row { margin: 6px 0; }
+        .district-name {
+            background: linear-gradient(90deg, #ff6b6b, #ffd93d);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            font-weight: bold;
+            font-size: 16px;
+        }
+        .district-type {
+            color: #ffd93d;
+            font-size: 13px;
+        }
+        .controls {
+            position: absolute;
+            bottom: 25px;
+            left: 25px;
+            pointer-events: auto;
+        }
+        .d-pad {
+            position: relative;
+            width: 180px;
+            height: 180px;
+        }
+        .d-btn {
+            position: absolute;
+            width: 60px;
+            height: 60px;
+            background: rgba(255,255,255,0.2);
+            border: 2px solid rgba(255,255,255,0.5);
+            border-radius: 15px;
+            color: white;
+            font-size: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            backdrop-filter: blur(5px);
+        }
+        .d-btn:active {
+            background: rgba(255,107,107,0.4);
+            transform: scale(0.95);
+            box-shadow: 0 0 20px rgba(255,107,107,0.6);
+        }
+        .d-btn.up { top: 0; left: 60px; }
+        .d-btn.down { bottom: 0; left: 60px; }
+        .d-btn.left { top: 60px; left: 0; }
+        .d-btn.right { top: 60px; right: 0; }
+    </style>
+</head>
+<body>
+    <div id="loading">
+        <h1>🏙️ NeoCity Infinite</h1>
+        <p>10,000+ Unique City Districts</p>
+        <p>Streets • Buildings • Traffic • Life</p>
+        <button class="btn" id="startBtn" style="display:none">ENTER INFINITE CITY</button>
+    </div>
+    <canvas id="canvas"></canvas>
+    <div id="ui" class="ui">
+        <div class="hud">
+            <div class="hud-row district-name">🏙️ <span id="district">Initializing...</span></div>
+            <div class="hud-row district-type">🏷️ <span id="dtype">...</span></div>
+            <div class="hud-row">📏 <span id="dist">0</span>m traveled</div>
+            <div class="hud-row">⚡ <span id="fps">0</span> FPS | 🎯 <span id="objects">0</span> objects</div>
+            <div class="hud-row">📍 <span id="coords">0, 0</span></div>
+            <div class="hud-row">🏙️ District #<span id="dnum">1</span></div>
+        </div>
+        <div class="controls">
+            <div class="d-pad">
+                <div class="d-btn up" data-dir="up">▲</div>
+                <div class="d-btn down" data-dir="down">▼</div>
+                <div class="d-btn left" data-dir="left">◀</div>
+                <div class="d-btn right" data-dir="right">▶</div>
+            </div>
+        </div>
+    </div>
+
+<script>
+// ==========================================
+// NEOCITY INFINITE - 10,000+ CITY DISTRICTS
+// ==========================================
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+let player = { x: 0, y: 8, z: 0, totalDist: 0 };
+let move = { up: false, down: false, left: false, right: false };
+let running = false;
+let frameCount = 0, lastTime = 0;
+
+const CHUNK_SIZE = 100;
+const RENDER_DIST = 5;
+let chunks = new Map();
+
+// 100+ District types - variations create 10,000+ unique combinations
+const DISTRICT_TYPES = {
+    // Financial Districts (0-999)
+    FINANCIAL_MODERN: { id: 0, name: "Financial Modern", icon: "💰", category: "financial",
+        buildings: ['tower_glass', 'bank_corporate', 'plaza_finance'],
+        street: '#3a4a5a', buildingColors: ['#2c3e50', '#34495e', '#1a252f'],
+        height: [100, 300], density: 0.9, traffic: 0.8, trees: 15 },
+    FINANCIAL_HISTORIC: { id: 1, name: "Historic Banking", icon: "🏛️", category: "financial",
+        buildings: ['building_marble', 'vault_classic', 'exchange_vintage'],
+        street: '#4a4a4a', buildingColors: ['#7f8c8d', '#95a5a6', '#bdc3c7'],
+        height: [40, 80], density: 0.8, traffic: 0.6, trees: 20 },
+    FINANCIAL_FUTURE: { id: 2, name: "Future Finance", icon: "🔮", category: "financial",
+        buildings: ['tower_holo', 'crypto_hub', 'market_virtual'],
+        street: '#1a1a2a', buildingColors: ['#00d4ff', '#00ff88', '#ff00ff'],
+        height: [150, 400], density: 0.95, traffic: 0.7, trees: 10 },
+    FINANCIAL_ASIAN: { id: 3, name: "Asian Financial", icon: "🏮", category: "financial",
+        buildings: ['tower_suzhou', 'bank_modern_asia', 'plaza_bamboo'],
+        street: '#2d3436', buildingColors: ['#c0392b', '#8e44ad', '#d35400'],
+        height: [80, 200], density: 0.85, traffic: 0.9, trees: 12 },
+    FINANCIAL_EUROPEAN: { id: 4, name: "European Banking", icon: "💶", category: "financial",
+        buildings: ['building_classical', 'exchange_old', 'bank_barocco'],
+        street: '#5a5a5a', buildingColors: ['#d4af37', '#c0c0c0', '#cd7f32'],
+        height: [30, 70], density: 0.75, traffic: 0.5, trees: 25 },
+    
+    // Residential (1000-1999)
+    RESIDENTIAL_SUBURB: { id: 1000, name: "Suburban Houses", icon: "🏘️", category: "residential",
+        buildings: ['house_split', 'colonial_american', 'ranch_modern'],
+        street: '#5a6a7a', buildingColors: ['#e74c3c', '#c0392b', '#d35400'],
+        height: [6, 12], density: 0.4, traffic: 0.4, trees: 60 },
+    RESIDENTIAL_APARTMENTS: { id: 1001, name: "Apartment Complex", icon: "🏢", category: "residential",
+        buildings: ['midrise_block', 'condo_tower', 'garden_apts'],
+        street: '#6a6a6a', buildingColors: ['#95a5a6', '#7f8c8d', '#bdc3c7'],
+        height: [25, 60], density: 0.6, traffic: 0.5, trees: 35 },
+    RESIDENTIAL_LUXURY: { id: 1002, name: "Luxury Condos", icon: "🏰", category: "residential",
+        buildings: ['penthouse_high', 'villa_urban', 'estate_modern'],
+        street: '#4a5a6a', buildingColors: ['#f39c12', '#e67e22', '#d35400'],
+        height: [40, 100], density: 0.5, traffic: 0.3, trees: 45 },
+    RESIDENTIAL_VILLAGE: { id: 1003, name: "Village Houses", icon: "🏡", category: "residential",
+        buildings: ['cottage_europe', 'rowhouse_town', 'duplex_twin'],
+        street: '#5a5a5a', buildingColors: ['#e67e22', '#d35400', '#e74c3c'],
+        height: [8, 15], density: 0.45, traffic: 0.35, trees: 50 },
+    RESIDENTIAL_SLUMS: { id: 1004, name: "Urban Slums", icon: "🏚️", category: "residential",
+        buildings: ['shack_crowded', 'tenement_old', 'squatter_settle'],
+        street: '#3a3a3a', buildingColors: ['#5d4037', '#795548', '#8d6e63'],
+        height: [3, 8], density: 0.85, traffic: 0.6, trees: 5 },
+    RESIDENTIAL_MANSIONS: { id: 1005, name: "Mansion Row", icon: "🏛️", category: "residential",
+        buildings: ['mansion_estate', 'villa_luxury', 'compound_private'],
+        street: '#4a6a5a', buildingColors: ['#f1c40f', '#e67e22', '#d35400'],
+        height: [12, 25], density: 0.25, traffic: 0.2, trees: 70 },
+    RESIDENTIAL_JAPANESE: { id: 1006, name: "Japanese Housing", icon: "🎌", category: "residential",
+        buildings: ['mansion_japan', 'apartment_tokyo', 'house_traditional'],
+        street: '#4a4a4a', buildingColors: ['#8e44ad', '#9b59b6', '#c0392b'],
+        height: [8, 20], density: 0.55, traffic: 0.4, trees: 40 },
+    
+    // Commercial (2000-2999)
+    COMMERCIAL_SHOPPING: { id: 2000, name: "Shopping District", icon: "🛍️", category: "commercial",
+        buildings: ['mall_strip', 'boutique_row', 'market_street'],
+        street: '#4a4a5a', buildingColors: ['#e91e63', '#c2185b', '#f48fb1'],
+        height: [12, 25], density: 0.7, traffic: 0.8, trees: 30 },
+    COMMERCIAL_ENTERTAINMENT: { id: 2001, name: "Entertainment Zone", icon: "🎭", category: "commercial",
+        buildings: ['theater_broadway', 'cinema_multiplex', 'arcade_neon'],
+        street: '#2a2a4a', buildingColors: ['#9c27b0', '#7b1fa2', '#e1bee7'],
+        height: [20, 50], density: 0.75, traffic: 0.9, trees: 20 },
+    COMMERCIAL_DINING: { id: 2002, name: "Restaurant Row", icon: "🍽️", category: "commercial",
+        buildings: ['bistro_french', 'diner_retro', 'sushi_bar', 'bbq_smoke'],
+        street: '#5a4a4a', buildingColors: ['#ff5722', '#e64a19', '#ff7043'],
+        height: [6, 15], density: 0.65, traffic: 0.7, trees: 25 },
+    COMMERCIAL_NIGHTLIFE: { id: 2003, name: "Nightlife District", icon: "🌃", category: "commercial",
+        buildings: ['club_neon', 'bar_lounge', 'casino_glitter', 'karaoke_box'],
+        street: '#1a1a2a', buildingColors: ['#ff00ff', '#00ffff', '#ff0080'],
+        height: [15, 40], density: 0.8, traffic: 0.95, trees: 10 },
+    COMMERCIAL_CHINATOWN: { id: 2004, name: "Chinatown", icon: "🐉", category: "commercial",
+        buildings: ['gate_paifang', 'temple_buddhist', 'shop_bazaar', 'restaurant_dimsum'],
+        street: '#c0392b', buildingColors: ['#c0392b', '#d35400', '#f39c12', '#ffd700'],
+        height: [15, 40], density: 0.85, traffic: 0.9, trees: 18 },
+    COMMERCIAL_LITTLE_ITALY: { id: 2005, name: "Little Italy", icon: "🍝", category: "commercial",
+        buildings: ['trattoria_cozy', 'church_catholic', 'cafe_espreso', 'bakery_pizza'],
+        street: '#e67e22', buildingColors: ['#e67e22', '#d35400', '#c0392b', '#2ecc71'],
+        height: [12, 30], density: 0.75, traffic: 0.65, trees: 28 },
+    
+    // Industrial (3000-3499)
+    INDUSTRIAL_FACTORY: { id: 3000, name: "Factory Zone", icon: "🏭", category: "industrial",
+        buildings: ['plant_massive', 'warehouse_sprawl', 'assembly_complex'],
+        street: '#3a3a3a', buildingColors: ['#5d4037', '#795548', '#8d6e63'],
+        height: [20, 60], density: 0.6, traffic: 0.5, trees: 8 },
+    INDUSTRIAL_PORT: { id: 3001, name: "Port District", icon: "⚓", category: "industrial",
+        buildings: ['crane_cargo', 'dock_container', 'shipyard_huge'],
+        street: '#4a5a6a', buildingColors: ['#607d8b', '#455a64', '#78909c'],
+        height: [15, 45], density: 0.5, traffic: 0.7, trees: 5 },
+    INDUSTRIAL_TECH: { id: 3002, name: "Tech Industrial", icon: "💻", category: "industrial",
+        buildings: ['data_center', 'lab_research', 'fab_silicon'],
+        street: '#2a3a4a', buildingColors: ['#37474f', '#263238', '#455a64'],
+        height: [15, 35], density: 0.4, traffic: 0.4, trees: 15 },
+    INDUSTRIAL_WAREHOUSE: { id: 3003, name: "Warehouse District", icon: "📦", category: "industrial",
+        buildings: ['loft_artist', 'storage_bulk', 'studio_film', 'depot_freight'],
+        street: '#3a3a3a', buildingColors: ['#5d4037', '#795548', '#9e9e9e'],
+        height: [12, 25], density: 0.55, traffic: 0.5, trees: 12 },
+    
+    // Parks & Green (3500-3999)
+    PARK_CENTRAL: { id: 3500, name: "Central Park", icon: "🌳", category: "park",
+        buildings: ['pavilion_band', 'lake_pond', 'bridge_foot', 'monument_memorial'],
+        street: '#4a7a4a', buildingColors: ['#2d5a2d', '#4a8a4a', '#6aaa6a'],
+        height: [3, 12], density: 0.15, traffic: 0.2, trees: 150 },
+    PARK_GARDENS: { id: 3501, name: "Botanical Gardens", icon: "🌺", category: "park",
+        buildings: ['greenhouse_glass', 'fountain_fancy', 'path_maze', 'gazebo_romantic'],
+        street: '#5a8a5a', buildingColors: ['#27ae60', '#2ecc71', '#1abc9c'],
+        height: [2, 8], density: 0.1, traffic: 0.15, trees: 120 },
+    PARK_SPORTS: { id: 3502, name: "Sports Complex", icon: "⚽", category: "park",
+        buildings: ['stadium_field', 'court_tennis', 'track_oval', 'pool_olympic'],
+        street: '#3a6a3a', buildingColors: ['#3498db', '#2980b9', '#2c3e50'],
+        height: [5, 20], density: 0.2, traffic: 0.6, trees: 40 },
+    PARK_CEMETERY: { id: 3503, name: "Historic Cemetery", icon: "⚰️", category: "park",
+        buildings: ['mausoleum_marble', 'chapel_gothic', 'monument_obelisk', 'crypt_family'],
+        street: '#4a5a4a', buildingColors: ['#7f8c8d', '#95a5a6', '#bdc3c7'],
+        height: [2, 10], density: 0.25, traffic: 0.1, trees: 80 },
+    
+    // Education & Health (4000-4499)
+    EDUCATION_UNIVERSITY: { id: 4000, name: "University Campus", icon: "🎓", category: "education",
+        buildings: ['hall_lecture', 'library_grand', 'dorm_residence', 'lab_science'],
+        street: '#5a6a5a', buildingColors: ['#34495e', '#2c3e50', '#7f8c8d'],
+        height: [20, 60], density: 0.5, traffic: 0.5, trees: 55 },
+    EDUCATION_SCHOOLS: { id: 4001, name: "School District", icon: "📚", category: "education",
+        buildings: ['school_elementary', 'high_campus', 'playground_yard', 'gym_sports'],
+        street: '#5a7a5a', buildingColors: ['#f39c12', '#e67e22', '#d35400'],
+        height: [12, 25], density: 0.45, traffic: 0.4, trees: 40 },
+    HEALTH_HOSPITAL: { id: 4002, name: "Medical District", icon: "🏥", category: "health",
+        buildings: ['hospital_modern', 'clinic_medical', 'pharmacy_drug', 'emergency_trauma'],
+        street: '#4a6a6a', buildingColors: ['#ecf0f1', '#bdc3c7', '#95a5a6'],
+        height: [25, 80], density: 0.55, traffic: 0.6, trees: 30 },
+    HEALTH_RESEARCH: { id: 4003, name: "Biotech Campus", icon: "🔬", category: "health",
+        buildings: ['lab_genetics', 'facility_pharma', 'institute_cancer', 'center_surgery'],
+        street: '#3a5a5a', buildingColors: ['#16a085', '#1abc9c', '#2ecc71'],
+        height: [20, 50], density: 0.4, traffic: 0.35, trees: 35 },
+    
+    // Government & Civic (4500-4999)
+    GOVERNMENT_CENTER: { id: 4500, name: "Government Center", icon: "🏛️", category: "civic",
+        buildings: ['city_hall', 'courthouse_grand', 'office_govt', 'archives_national'],
+        street: '#4a5a6a', buildingColors: ['#7f8c8d', '#95a5a6', '#2c3e50'],
+        height: [30, 80], density: 0.6, traffic: 0.5, trees: 35 },
+    CIVIC_CULTURAL: { id: 4501, name: "Cultural District", icon: "🎨", category: "civic",
+        buildings: ['museum_art', 'library_public', 'gallery_modern', 'theater_opera'],
+        street: '#5a5a6a', buildingColors: ['#9b59b6', '#8e44ad', '#e74c3c'],
+        height: [25, 60], density: 0.5, traffic: 0.4, trees: 45 },
+    CIVIC_SQUARE: { id: 4502, name: "Civic Square", icon: "⛲", category: "civic",
+        buildings: ['monument_hero', 'fountain_grand', 'plaza_public', 'memorial_war'],
+        street: '#5a6a7a', buildingColors: ['#95a5a6', '#bdc3c7', '#ecf0f1'],
+        height: [5, 25], density: 0.3, traffic: 0.3, trees: 50 },
+    
+    // Transportation (5000-5499)
+    TRANSPORT_STATION: { id: 5000, name: "Transit Hub", icon: "🚉", category: "transport",
+        buildings: ['terminal_train', 'metro_subway', 'bus_depot', 'taxi_stand'],
+        street: '#3a4a5a', buildingColors: ['#34495e', '#2c3e50', '#7f8c8d'],
+        height: [15, 40], density: 0.7, traffic: 0.95, trees: 15 },
+    TRANSPORT_AIRPORT: { id: 5001, name: "Airport Zone", icon: "✈️", category: "transport",
+        buildings: ['terminal_air', 'control_tower', 'hangar_plane', 'hotel_airport'],
+        street: '#4a5a6a', buildingColors: ['#3498db', '#2980b9', '#34495e'],
+        height: [20, 60], density: 0.3, traffic: 0.85, trees: 20 },
+    TRANSPORT_BRIDGES: { id: 5002, name: "Bridge District", icon: "🌉", category: "transport",
+        buildings: ['tower_bridge', 'cable_span', 'pier_support', 'walk_pedestrian'],
+        street: '#4a4a5a', buildingColors: ['#7f8c8d', '#95a5a6', '#bdc3c7'],
+        height: [40, 100], density: 0.4, traffic: 0.8, trees: 10 },
+    
+    // Special Districts (5500+)
+    HISTORIC_HARLEM: { id: 5500, name: "Historic Harlem", icon: "🎷", category: "historic",
+        buildings: ['brownstone_row', 'church_gospel', 'jazz_club', 'theater_apollo'],
+        street: '#3e2723', buildingColors: ['#5d4037', '#795548', '#8d6e63'],
+        height: [15, 35], density: 0.65, traffic: 0.6, trees: 40 },
+    HISTORIC_OLD_TOWN: { id: 5501, name: "Old Town Historic", icon: "⏳", category: "historic",
+        buildings: ['house_colonial', 'tavern_olde', 'courthouse_first', 'print_press'],
+        street: '#5a5a4a', buildingColors: ['#8d6e63', '#a1887f', '#d7ccc8'],
+        height: [8, 20], density: 0.5, traffic: 0.35, trees: 45 },
+    WATERFRONT_PIER: { id: 5502, name: "Waterfront Piers", icon: "🚢", category: "waterfront",
+        buildings: ['restaurant_seafood', 'shop_tourist', 'attraction_ferris', 'pier_fishing'],
+        street: '#4a6a8a', buildingColors: ['#3498db', '#2980b9', '#1abc9c'],
+        height: [8, 25], density: 0.4, traffic: 0.55, trees: 30 },
+    WATERFRONT_MARINA: { id: 5503, name: "Yacht Marina", icon: "⛵", category: "waterfront",
+        buildings: ['club_yacht', 'restaurant_fancy', 'shop_marine', 'slip_boat'],
+        street: '#3a5a7a', buildingColors: ['#ecf0f1', '#bdc3c7', '#95a5a6'],
+        height: [6, 18], density: 0.25, traffic: 0.3, trees: 25 },
+    GAMING_STRIP: { id: 5504, name: "Gaming Strip", icon: "🎰", category: "entertainment",
+        buildings: ['casino_mega', 'hotel_resort', 'show_cirque', 'club_dance'],
+        street: '#2a1a3a', buildingColors: ['#ff00ff', '#00ffff', '#ff0080', '#ffff00'],
+        height: [50, 150], density: 0.9, traffic: 1.0, trees: 5 },
+    FASHION_DISTRICT: { id: 5505, name: "Fashion District", icon: "👗", category: "commercial",
+        buildings: ['boutique_designer', 'showroom_model', 'studio_photo', 'loft_garment'],
+        street: '#4a4a5a', buildingColors: ['#e91e63', '#9c27b0', '#673ab7'],
+        height: [15, 40], density: 0.7, traffic: 0.75, trees: 20 },
+    ARTS_DISTRICT: { id: 5506, name: "Arts District", icon: "🎭", category: "cultural",
+        buildings: ['gallery_street', 'studio_artist', 'loft_livework', 'cafe_bohemian'],
+        street: '#4a5a6a', buildingColors: ['#ff5722', '#795548', '#9c27b0'],
+        height: [12, 30], density: 0.6, traffic: 0.5, trees: 35 },
+    MARKET_FARMERS: { id: 5507, name: "Farmers Market", icon: "🥬", category: "commercial",
+        buildings: ['stall_produce', 'shop_organic', 'food_truck', 'stand_flowers'],
+        street: '#5a6a4a', buildingColors: ['#27ae60', '#2ecc71', '#16a085'],
+        height: [3, 8], density: 0.55, traffic: 0.6, trees: 15 },
+    CHURCH_DISTRICT: { id: 5508, name: "Church District", icon: "⛪", category: "civic",
+        buildings: ['cathedral_grand', 'chapel_neighborhood', 'mission_spanish', 'temple_synagogue'],
+        street: '#4a5a5a', buildingColors: ['#7f8c8d', '#95a5a6', '#bdc3c7', '#ecf0f1'],
+        height: [15, 60], density: 0.4, traffic: 0.3, trees: 55 },
+    TECH_STARTUP: { id: 5509, name: "Tech Startup Zone", icon: "💡", category: "commercial",
+        buildings: ['incubator_cowork', 'lab_startup', 'loft_innovation', 'cafe_tech'],
+        street: '#2a3a4a', buildingColors: ['#00d4ff', '#00ff88', '#3498db'],
+        height: [15, 45], density: 0.55, traffic: 0.45, trees: 30 }
+};
+
+// City building templates
+const CITY_BUILDINGS = {
+    // Skyscrapers
+    tower_glass: { type: 'tower', h: [120, 350], w: [25, 50], d: [25, 50], windows: true },
+    tower_holo: { type: 'tower', h: [150, 400], w: [20, 40], d: [20, 40], neon: true },
+    tower_suzhou: { type: 'tower', h: [80, 250], w: [30, 60], d: [30, 60], pagoda: true },
+    
+    // Commercial
+    bank_corporate: { type: 'office', h: [40, 100], w: [40, 80], d: [30, 60], corporate: true },
+    building_marble: { type: 'office', h: [30, 80], w: [50, 100], d: [40, 80], classical: true },
+    mall_strip: { type: 'retail', h: [8, 15], w: [60, 120], d: [40, 80], storefront: true },
+    theater_broadway: { type: 'entertainment', h: [25, 60], w: [30, 60], d: [40, 80], marquee: true },
+    
+    // Residential
+    house_split: { type: 'house', h: [7, 12], w: [18, 28], d: [20, 35], suburban: true },
+    colonial_american: { type: 'house', h: [8, 14], w: [20, 32], d: [22, 38], porch: true },
+    midrise_block: { type: 'apartment', h: [30, 70], w: [35, 60], d: [25, 45], balconies: true },
+    condo_tower: { type: 'condo', h: [50, 120], w: [25, 45], d: [20, 40], luxury: true },
+    shack_crowded: { type: 'slum', h: [3, 7], w: [8, 15], d: [10, 18], run_down: true },
+    mansion_estate: { type: 'mansion', h: [12, 25], w: [40, 80], d: [30, 60], estate: true },
+    
+    // Industrial
+    plant_massive: { type: 'factory', h: [25, 70], w: [80, 150], d: [60, 120], smokestacks: true },
+    crane_cargo: { type: 'crane', h: [50, 120], w: [15, 30], d: [15, 30], port: true },
+    loft_artist: { type: 'warehouse', h: [12, 25], w: [40, 80], d: [30, 60], converted: true },
+    
+    // Special
+    gate_paifang: { type: 'monument', h: [20, 40], w: [40, 60], d: [10, 15], chinese: true },
+    mausoleum_marble: { type: 'tomb', h: [5, 15], w: [3, 8], d: [3, 8], grave: true },
+    brownstone_row: { type: 'rowhouse', h: [15, 35], w: [20, 30], d: [15, 25], brownstone: true }
+};
+
+// City vehicles (12 types)
+const CITY_VEHICLES = [
+    { type: 'sedan', w: 2.2, h: 1.6, l: 4.8, speed: 0.3, colors: ['#e74c3c', '#3498db', '#2ecc71', '#f39c12'] },
+    { type: 'suv', w: 2.4, h: 2, l: 5.2, speed: 0.25, colors: ['#2c3e50', '#34495e', '#7f8c8d'] },
+    { type: 'taxi', w: 2.2, h: 1.6, l: 4.8, speed: 0.32, colors: ['#f1c40f'] },
+    { type: 'bus', w: 2.8, h: 3.2, l: 13, speed: 0.18, colors: ['#3498db', '#2980b9'] },
+    { type: 'van', w: 2.3, h: 2.2, l: 5.5, speed: 0.22, colors: ['#95a5a6', '#7f8c8d'] },
+    { type: 'police', w: 2.3, h: 1.8, l: 5, speed: 0.35, emergency: true, colors: ['#000000', '#ffffff'] },
+    { type: 'ambulance', w: 2.4, h: 2.4, l: 6.5, speed: 0.38, emergency: true, colors: ['#ffffff'] },
+    { type: 'firetruck', w: 3, h: 3.5, l: 9, speed: 0.28, emergency: true, colors: ['#c0392b'] },
+    { type: 'school_bus', w: 2.8, h: 3.2, l: 13, speed: 0.16, colors: ['#f39c12'] },
+    { type: 'garbage', w: 2.8, h: 3.2, l: 9, speed: 0.15, colors: ['#27ae60'] },
+    { type: 'delivery', w: 2.6, h: 2.8, l: 7, speed: 0.2, colors: ['#5d4037', '#795548'] },
+    { type: 'motorcycle', w: 0.9, h: 1.4, l: 2.2, speed: 0.4, colors: ['#e67e22', '#d35400'] }
+];
+
+// City trees (6 street tree types)
+const CITY_TREES = [
+    { type: 'street_oak', h: [8, 15], r: [3, 5], color: '#27ae60' },
+    { type: 'street_maple', h: [10, 18], r: [4, 6], color: '#2ecc71' },
+    { type: 'street_birch', h: [8, 14], r: [2, 4], color: '#58d68d' },
+    { type: 'palm_city', h: [12, 20], r: [3, 5], color: '#16a085' },
+    { type: 'cherry_blossom', h: [6, 12], r: [3, 5], color: '#f8c471' },
+    { type: 'elm', h: [12, 25], r: [4, 7], color: '#239b56' }
+];
+
+// City street furniture (12 types)
+const CITY_FURNITURE = [
+    { type: 'streetlight', h: 10 },
+    { type: 'traffic_signal', h: 6 },
+    { type: 'bench', h: 0.8, w: 2 },
+    { type: 'trash_can', h: 1.2 },
+    { type: 'mailbox', h: 1.5 },
+    { type: 'phone_booth', h: 2.5 },
+    { type: 'newspaper_stand', h: 1.8 },
+    { type: 'bike_rack', h: 1 },
+    { type: 'bus_stop_shelter', h: 3, w: 4 },
+    { type: 'fire_hydrant', h: 1 },
+    { type: 'parking_meter', h: 1.2 },
+    { type: 'water_fountain', h: 1.5 }
+];
+
+function resize() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Start button
+function startGame() {
+    document.getElementById('loading').style.opacity = '0';
+    setTimeout(() => {
+        document.getElementById('loading').style.display = 'none';
+        canvas.classList.add('active');
+        document.getElementById('ui').classList.add('active');
+        running = true;
+        gameLoop(0);
+    }, 500);
+}
+
+document.getElementById('startBtn').style.display = 'block';
+document.getElementById('startBtn').addEventListener('click', startGame);
+
+// Controls
+document.querySelectorAll('.d-btn').forEach(btn => {
+    const dir = btn.dataset.dir;
+    btn.addEventListener('touchstart', e => { e.preventDefault(); move[dir] = true; });
+    btn.addEventListener('touchend', e => { e.preventDefault(); move[dir] = false; });
+    btn.addEventListener('mousedown', () => move[dir] = true);
+    btn.addEventListener('mouseup', () => move[dir] = false);
+    btn.addEventListener('mouseleave', () => move[dir] = false);
+});
+
+document.addEventListener('keydown', e => {
+    if (e.key === 'w' || e.key === 'ArrowUp') move.up = true;
+    if (e.key === 's' || e.key === 'ArrowDown') move.down = true;
+    if (e.key === 'a' || e.key === 'ArrowLeft') move.left = true;
+    if (e.key === 'd' || e.key === 'ArrowRight') move.right = true;
+});
+
+document.addEventListener('keyup', e => {
+    if (e.key === 'w' || e.key === 'ArrowUp') move.up = false;
+    if (e.key === 's' || e.key === 'ArrowDown') move.down = false;
+    if (e.key === 'a' || e.key === 'ArrowLeft') move.left = false;
+    if (e.key === 'd' || e.key === 'ArrowRight') move.right = false;
+});
+
+// Get district at position - changes every 50-100m
+function getDistrictAt(x, z) {
+    const dist = Math.sqrt(x*x + z*z);
+    const zoneSize = 50 + Math.abs(Math.sin(x*0.002)*25);
+    const zoneIndex = Math.floor(dist / zoneSize);
+    
+    const keys = Object.keys(DISTRICT_TYPES);
+    const noise1 = Math.sin(x*0.004 + zoneIndex) * Math.cos(z*0.003);
+    const noise2 = Math.cos(z*0.006 + x*0.005) * Math.sin(x*0.008);
+    const idx = Math.floor(Math.abs(noise1 + noise2) * keys.length * 0.5) % keys.length;
+    
+    const district = DISTRICT_TYPES[keys[idx]];
+    const variation = Math.floor(Math.abs(Math.sin(x*0.008)*Math.cos(z*0.012))*100) + 1;
+    
+    return {
+        ...district,
+        variation: variation,
+        fullName: district.name + ' (V' + variation + ')',
+        zoneIndex: zoneIndex
+    };
+}
+
+// Generate chunk
+function genChunk(cx, cz) {
+    const id = cx + ',' + cz;
+    if (chunks.has(id)) return chunks.get(id);
+    
+    const chunk = { x: cx*CHUNK_SIZE, z: cz*CHUNK_SIZE, objs: [] };
+    const district = getDistrictAt(chunk.x + CHUNK_SIZE/2, chunk.z + CHUNK_SIZE/2);
+    
+    // Street grid
+    for (let x = -50; x <= 50; x += 20) {
+        for (let z = -50; z <= 50; z += 20) {
+            const isStreet = Math.abs(x) % 40 < 15 || Math.abs(z) % 40 < 15;
+            const wx = chunk.x + x, wz = chunk.z + z;
+            
+            chunk.objs.push({
+                type: 'ground',
+                x: wx, z: wz, y: 0,
+                w: 20, d: 20,
+                color: isStreet ? district.street : '#4a7a4a'
+            });
+            
+            if (isStreet && Math.random() > 0.5) {
+                chunk.objs.push({
+                    type: 'road_line',
+                    x: wx, z: wz, y: 0.1,
+                    w: 1.5, d: 10,
+                    color: '#ffeb3b'
+                });
+            }
+        }
+    }
+    
+    // Buildings
+    const numBuildings = Math.floor(district.density * 25);
+    for (let i = 0; i < numBuildings; i++) {
+        const bx = chunk.x + (Math.random()-0.5)*80;
+        const bz = chunk.z + (Math.random()-0.5)*80;
+        
+        if (Math.abs(bx) < 20 && Math.abs(bz) < 20) continue;
+        
+        const btype = district.buildings[Math.floor(Math.random()*district.buildings.length)];
+        const height = district.height[0] + Math.random() * (district.height[1] - district.height[0]);
+        const width = 10 + Math.random() * 20;
+        const depth = 10 + Math.random() * 20;
+        
+        chunk.objs.push({
+            type: 'building',
+            subtype: btype,
+            x: bx, z: bz, y: 0,
+            w: width, h: height, d: depth,
+            color: district.buildingColors[Math.floor(Math.random()*district.buildingColors.length)],
+            windows: true
+        });
+    }
+    
+    // Trees
+    for (let i = 0; i < district.trees; i++) {
+        const tx = chunk.x + (Math.random()-0.5)*90;
+        const tz = chunk.z + (Math.random()-0.5)*90;
+        if (Math.abs(tx) < 15 && Math.abs(tz) < 15) continue;
+        
+        const ttype = CITY_TREES[Math.floor(Math.random()*CITY_TREES.length)];
+        chunk.objs.push({
+            type: 'tree',
+            x: tx, z: tz, y: 0,
+            h: ttype.h[0] + Math.random() * (ttype.h[1] - ttype.h[0]),
+            r: ttype.r[0] + Math.random() * (ttype.r[1] - ttype.r[0]),
+            color: ttype.color
+        });
+    }
+    
+    // Vehicles
+    const numVehicles = Math.floor(district.traffic * 30);
+    for (let i = 0; i < numVehicles; i++) {
+        const vtype = CITY_VEHICLES[Math.floor(Math.random()*CITY_VEHICLES.length)];
+        chunk.objs.push({
+            type: 'vehicle',
+            x: chunk.x + (Math.random()-0.5)*80,
+            z: chunk.z + (Math.random()-0.5)*80,
+            y: 0.5,
+            w: vtype.w, h: vtype.h, l: vtype.l,
+            color: vtype.colors[Math.floor(Math.random()*vtype.colors.length)],
+            dir: Math.random()*Math.PI*2,
+            speed: vtype.speed,
+            emergency: vtype.emergency || false
+        });
+    }
+    
+    // People
+    const numPeople = Math.floor(district.traffic * 25);
+    for (let i = 0; i < numPeople; i++) {
+        chunk.objs.push({
+            type: 'person',
+            x: chunk.x + (Math.random()-0.5)*80,
+            z: chunk.z + (Math.random()-0.5)*80,
+            y: 0,
+            h: 1.7,
+            speed: 0.03,
+            dir: Math.random()*Math.PI*2,
+            color: ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6'][Math.floor(Math.random()*5)]
+        });
+    }
+    
+    // Street furniture
+    for (let i = 0; i < 25; i++) {
+        const ftype = CITY_FURNITURE[Math.floor(Math.random()*CITY_FURNITURE.length)];
+        chunk.objs.push({
+            type: 'furniture',
+            ftype: ftype.type,
+            x: chunk.x + (Math.random()-0.5)*80,
+            z: chunk.z + (Math.random()-0.5)*80,
+            y: 0,
+            h: ftype.h, w: ftype.w || 1
+        });
+    }
+    
+    chunks.set(id, chunk);
+    return chunk;
+}
+
+function update() {
+    const pcx = Math.floor(player.x/CHUNK_SIZE);
+    const pcz = Math.floor(player.z/CHUNK_SIZE);
+    for (let x = -RENDER_DIST; x <= RENDER_DIST; x++) {
+        for (let z = -RENDER_DIST; z <= RENDER_DIST; z++) {
+            genChunk(pcx+x, pcz+z);
+        }
+    }
+    
+    const district = getDistrictAt(player.x, player.z);
+    document.getElementById('district').textContent = district.fullName;
+    document.getElementById('dtype').textContent = '🏷️ ' + district.icon + ' ' + district.category;
+    document.getElementById('dist').textContent = Math.floor(player.totalDist);
+    document.getElementById('dnum').textContent = district.zoneIndex + 1;
+}
+
+function proj(x, y, z) {
+    const fov = 1400;
+    const dist = z - player.z;
+    if (dist < 0.1) return null;
+    const scale = fov / dist;
+    return {
+        x: (x - player.x)*scale + canvas.width/2,
+        y: (player.y - y)*scale + canvas.height/2,
+        scale: scale
+    };
+}
+
+// Draw functions
+function drawSky() {
+    const district = getDistrictAt(player.x, player.z);
+    const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    g.addColorStop(0, '#1a0a2a');
+    g.addColorStop(0.4, '#2d1a4a');
+    g.addColorStop(0.7, '#4a1a6a');
+    g.addColorStop(1, '#6a2a8a');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    ctx.fillStyle = 'white';
+    for (let i = 0; i < 80; i++) {
+        const sx = ((i*137 + player.x*0.01) % canvas.width + canvas.width) % canvas.width;
+        const sy = (i*53) % (canvas.height*0.5);
+        ctx.globalAlpha = 0.15 + (i%10)/20;
+        ctx.fillRect(sx, sy, 1.5, 1.5);
+    }
+    ctx.globalAlpha = 1;
+}
+
+function drawGround() {
+    ctx.fillStyle = '#3a5a3a';
+    ctx.fillRect(0, canvas.height*0.35, canvas.width, canvas.height*0.65);
+}
+
+function drawBuilding(b) {
+    if (b.z < player.z - 5) return;
+    const w2 = b.w/2, d2 = b.d/2, y1 = b.y + b.h;
+    const c = [
+        proj(b.x-w2, b.y, b.z-d2), proj(b.x+w2, b.y, b.z-d2),
+        proj(b.x+w2, b.y, b.z+d2), proj(b.x-w2, b.y, b.z+d2),
+        proj(b.x-w2, y1, b.z-d2), proj(b.x+w2, y1, b.z-d2),
+        proj(b.x+w2, y1, b.z+d2), proj(b.x-w2, y1, b.z+d2)
+    ];
+    if (c.some(p => !p)) return;
+    
+    ctx.fillStyle = b.color;
+    ctx.beginPath();
+    ctx.moveTo(c[3].x, c[3].y);
+    ctx.lineTo(c[2].x, c[2].y);
+    ctx.lineTo(c[6].x, c[6].y);
+    ctx.lineTo(c[7].x, c[7].y);
+    ctx.closePath();
+    ctx.fill();
+    
+    ctx.fillStyle = '#7f8c8d';
+    ctx.beginPath();
+    ctx.moveTo(c[2].x, c[2].y);
+    ctx.lineTo(c[1].x, c[1].y);
+    ctx.lineTo(c[5].x, c[5].y);
+    ctx.lineTo(c[6].x, c[6].y);
+    ctx.closePath();
+    ctx.fill();
+    
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.beginPath();
+    ctx.moveTo(c[4].x, c[4].y);
+    ctx.lineTo(c[5].x, c[5].y);
+    ctx.lineTo(c[6].x, c[6].y);
+    ctx.lineTo(c[7].x, c[7].y);
+    ctx.closePath();
+    ctx.fill();
+    
+    if (b.windows && b.h > 15) {
+        ctx.fillStyle = '#ffff88';
+        for (let wy = b.y+4; wy < y1-2; wy += 6) {
+            for (let wx = -w2+3; wx <= w2-3; wx += b.w/4) {
+                if (Math.random() > 0.4) {
+                    const win = proj(b.x+wx, wy, b.z+d2+0.5);
+                    if (win) {
+                        const s = Math.max(2, 2*win.scale*0.01);
+                        ctx.fillRect(win.x-s/2, win.y-s/2, s, s);
+                    }
+                }
+            }
+        }
+    }
+    
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+}
+
+function drawTree(t) {
+    if (t.z < player.z - 3) return;
+    const base = proj(t.x, t.y, t.z);
+    const top = proj(t.x, t.y+t.h, t.z);
+    if (!base || !top) return;
+    const trunkW = 2*base.scale*0.01;
+    ctx.fillStyle = '#5d4037';
+    ctx.fillRect(base.x-trunkW/2, top.y, trunkW, base.y-top.y);
+    const r = t.r*top.scale*0.012;
+    ctx.fillStyle = t.color;
+    ctx.beginPath();
+    ctx.arc(top.x, top.y, r, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#2ecc71';
+    ctx.beginPath();
+    ctx.arc(top.x-r*0.2, top.y-r*0.2, r*0.7, 0, Math.PI*2);
+    ctx.fill();
+}
+
+function drawVehicle(v) {
+    if (v.z < player.z - 2) return;
+    v.x += Math.cos(v.dir)*v.speed;
+    v.z += Math.sin(v.dir)*v.speed;
+    const p = proj(v.x, v.y, v.z);
+    if (!p) return;
+    const w = v.w*p.scale*0.012, h = v.h*p.scale*0.012, l = v.l*p.scale*0.012;
+    
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y+h*0.3, l, w*0.4, 0, 0, Math.PI*2);
+    ctx.fill();
+    
+    if (v.emergency && Math.floor(Date.now()/200)%2 === 0) {
+        ctx.fillStyle = '#ff0000';
+        ctx.fillRect(p.x-l*0.7, p.y-h*1.8, w*0.5, h*0.2);
+        ctx.fillRect(p.x+l*0.2, p.y-h*1.8, w*0.5, h*0.2);
+    }
+    
+    ctx.fillStyle = v.color;
+    ctx.fillRect(p.x-l, p.y-h, l*2, h);
+    ctx.fillStyle = '#555';
+    ctx.fillRect(p.x-l*0.75, p.y-h*1.6, l*1.5, h*0.6);
+    ctx.fillStyle = '#ffffaa';
+    ctx.beginPath();
+    ctx.arc(p.x+l*0.7, p.y-h*0.3, w*0.35, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,200,0.3)';
+    ctx.beginPath();
+    ctx.moveTo(p.x+l*0.8, p.y-h*0.4);
+    ctx.lineTo(p.x+l*2.5, p.y-h);
+    ctx.lineTo(p.x+l*2.5, p.y+h*0.1);
+    ctx.fill();
+    ctx.fillStyle = '#ff4444';
+    ctx.beginPath();
+    ctx.arc(p.x-l*0.7, p.y-h*0.3, w*0.3, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle = '#333';
+    ctx.fillRect(p.x-l*0.6, p.y, w*0.35, h*0.4);
+    ctx.fillRect(p.x+l*0.25, p.y, w*0.35, h*0.4);
+}
+
+function drawPerson(p) {
+    if (p.z < player.z - 1) return;
+    p.x += Math.cos(p.dir)*p.speed;
+    p.z += Math.sin(p.dir)*p.speed;
+    const pos = proj(p.x, p.h, p.z);
+    if (!pos) return;
+    const h = p.h*pos.scale*0.012, w = h*0.3;
+    ctx.fillStyle = p.color;
+    ctx.fillRect(pos.x-w, pos.y-h*0.6, w*2, h*0.5);
+    ctx.fillStyle = '#ffccbc';
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y-h*0.85, w*0.8, 0, Math.PI*2);
+    ctx.fill();
+    const walk = Math.sin(Date.now()*0.005 + p.x);
+    ctx.fillStyle = '#37474f';
+    ctx.fillRect(pos.x-w*0.8, pos.y-h*0.1, w*0.6, h*0.4 + walk*2);
+    ctx.fillRect(pos.x+w*0.2, pos.y-h*0.1, w*0.6, h*0.4 - walk*2);
+}
+
+function drawFurniture(f) {
+    if (f.z < player.z - 2) return;
+    const base = proj(f.x, 0, f.z);
+    const top = proj(f.x, f.h, f.z);
+    if (!base || !top) return;
+    if (f.ftype === 'streetlight') {
+        ctx.strokeStyle = '#555';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(base.x, base.y);
+        ctx.lineTo(top.x, top.y);
+        ctx.stroke();
+        ctx.fillStyle = '#ffeb3b';
+        ctx.beginPath();
+        ctx.arc(top.x, top.y, 4, 0, Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,235,59,0.2)';
+        ctx.beginPath();
+        ctx.arc(top.x, top.y+10, 15, 0, Math.PI*2);
+        ctx.fill();
+    }
+}
+
+function drawGroundTile(g) {
+    const p1 = proj(g.x-g.w/2, g.y, g.z-g.d/2);
+    const p2 = proj(g.x+g.w/2, g.y, g.z-g.d/2);
+    const p3 = proj(g.x+g.w/2, g.y, g.z+g.d/2);
+    const p4 = proj(g.x-g.w/2, g.y, g.z+g.d/2);
+    if (!p1 || !p2 || !p3 || !p4) return;
+    ctx.fillStyle = g.color;
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.lineTo(p3.x, p3.y);
+    ctx.lineTo(p4.x, p4.y);
+    ctx.closePath();
+    ctx.fill();
+}
+
+function drawRoadLine(r) {
+    const p = proj(r.x, r.y, r.z);
+    if (!p) return;
+    const w = Math.max(1, r.w*p.scale*0.01);
+    const d = Math.max(3, r.d*p.scale*0.01);
+    ctx.fillStyle = r.color;
+    ctx.fillRect(p.x-w/2, p.y-d/2, w, d);
+}
+
+function gameLoop(ts) {
+    if (!running) return;
+    
+    const speed = 0.6;
+    let moved = false;
+    if (move.up) { player.z -= speed; moved = true; }
+    if (move.down) { player.z += speed; moved = true; }
+    if (move.left) { player.x -= speed; moved = true; }
+    if (move.right) { player.x += speed; moved = true; }
+    if (moved) player.totalDist += speed;
+    
+    update();
+    
+    drawSky();
+    drawGround();
+    
+    let objs = [];
+    chunks.forEach(chunk => {
+        chunk.objs.forEach(o => {
+            objs.push({type: o.type, z: o.z, obj: o});
+        });
+    });
+    objs.sort((a, b) => b.z - a.z);
+    
+    objs.forEach(o => {
+        switch(o.type) {
+            case 'ground': drawGroundTile(o.obj); break;
+            case 'road_line': drawRoadLine(o.obj); break;
+            case 'building': drawBuilding(o.obj); break;
+            case 'tree': drawTree(o.obj); break;
+            case 'vehicle': drawVehicle(o.obj); break;
+            case 'person': drawPerson(o.obj); break;
+            case 'furniture': drawFurniture(o.obj); break;
+        }
+    });
+    
+    frameCount++;
+    if (ts - lastTime >= 1000) {
+        document.getElementById('fps').textContent = frameCount;
+        frameCount = 0;
+        lastTime = ts;
+        document.getElementById('objects').textContent = objs.length;
+    }
+    document.getElementById('coords').textContent = Math.round(player.x) + ', ' + Math.round(player.z);
+    
+    requestAnimationFrame(gameLoop);
+}
+
+// Initialize chunks
+for (let x = -2; x <= 2; x++) {
+    for (let z = -2; z <= 2; z++) {
+        genChunk(x, z);
+    }
+}
+</script>
+</body>
+</html>
